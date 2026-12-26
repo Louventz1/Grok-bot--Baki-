@@ -1,0 +1,9 @@
+.venv
+*.bak*
+bot.log
+*.pid
+__pycache__
+**/__pycache__
+test_grok.py
+live_check.py
+assets/profile.jpg

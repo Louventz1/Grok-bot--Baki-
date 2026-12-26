@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: grok-trading-telegram-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: OTCHARTS_API_KEY
+        sync: false
+      - key: TZ
+        value: America/Port-au-Prince
