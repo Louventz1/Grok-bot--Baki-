@@ -90,9 +90,10 @@ async def compute_signal(st: UserState):
             return None, 0, "ineligible"
         pair = match[0]
     c = await feed.candles(pair, st.tf)
-    if len(c) < MIN_CANDLES:
+    min_needed = 1 if st.tf == 10 else MIN_CANDLES
+    if len(c) < min_needed:
         return None, 1, "nodata"
-    ev = evaluate(display_pair(pair), c)
+    ev = evaluate(display_pair(pair), c, st.tf)
     if ev is None:
         return None, 1, "nodata"
     return ev, 1, ("ok" if ev.clean else "weak")
@@ -118,12 +119,15 @@ async def _evaluate_clean_pair(symbol: str, tf: int) -> Optional[dict]:
     """Fetch one pair's candles off the event loop and apply the signal clean-setup check."""
     async with _clean_sem:
         candles = await feed.candles(symbol, tf)
-    if len(candles) < MIN_CANDLES:
+    min_needed = 1 if tf == 10 else MIN_CANDLES
+    if len(candles) < min_needed:
         return None
-    ev = evaluate(display_pair(symbol), candles)
+    ev = evaluate(display_pair(symbol), candles, tf)
     if ev is None or not ev.clean:
         return None
-    return {"pair": display_pair(symbol), "match": ev.match, "symbol": symbol}
+    # 10s reversal setups have no factor score; keep them alphabetical via match 0.
+    match = 0 if tf == 10 else ev.match
+    return {"pair": display_pair(symbol), "match": match, "symbol": symbol}
 
 
 async def clean_setup_pairs(tf: int, force: bool = False) -> List[dict]:

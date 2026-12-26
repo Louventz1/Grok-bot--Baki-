@@ -208,6 +208,7 @@ class OTChartsFeed:
         if bars:
             bars = bars[:-1]  # newest bar may still be forming -> closed candles only
         if expiry == 10:
+            # OTCharts serves 5s bars for this expiry; fold them into closed 10s OHLC buckets.
             agg = aggregate(bars, 10)
             if agg and agg[-1]["n"] < 2:
                 agg = agg[:-1]  # incomplete trailing 10s bucket

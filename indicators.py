@@ -151,10 +151,12 @@ class Evaluation:
     aligned: List[bool] = field(default_factory=list)
     candles: int = 0
     last_close: float = 0.0
+    last_open: float = 0.0
     last_candle_ts: float = 0.0
     candle_confirmed: bool = True   # latest closed candle moves in the signal direction
     clean: bool = True              # match >= MIN_FACTOR_MATCH and candle confirmed
     reason: str = ""                # why it is not clean
+    setup: str = "factors"          # "factors" or "reversal" (10s candle reversal)
 
 
 def compute_factors(candles: Sequence[dict]) -> Factors:
@@ -196,8 +198,42 @@ def alignment(f: Factors, direction: str, strong_r2: float = STRONG_R2) -> List[
     ]
 
 
-def evaluate(pair: str, candles: Sequence[dict]) -> Optional[Evaluation]:
-    """Evaluate one pair. Picks the direction with the higher factor match."""
+def _blank_factors() -> Factors:
+    return Factors(
+        momentum=0.0, trend=0.0, r2=0.0, rsi=50.0, stoch_k=50.0, stoch_d=50.0,
+        macd_bp=0.0, macd_line_bp=0.0, macd_hist_bp=0.0,
+    )
+
+
+def candle_move_bp(open_: float, close: float) -> float:
+    if not open_:
+        return 0.0
+    return (close - open_) / open_ * 10000.0
+
+
+def evaluate_10s_reversal(pair: str, candles: Sequence[dict]) -> Optional[Evaluation]:
+    """10s mode: fade the latest closed 10-second candle. A flat doji is not a setup."""
+    if not candles:
+        return None
+    last = candles[-1]
+    o, c = float(last["o"]), float(last["c"])
+    if c > o:
+        direction, clean, reason = "DOWN", True, ""
+    elif c < o:
+        direction, clean, reason = "UP", True, ""
+    else:
+        direction, clean, reason = "UP", False, "doji"
+    return Evaluation(
+        pair=pair, direction=direction, match=0, factors=_blank_factors(), aligned=[],
+        candles=len(candles), last_close=c, last_open=o, last_candle_ts=last["t"],
+        candle_confirmed=clean, clean=clean, reason=reason, setup="reversal",
+    )
+
+
+def evaluate(pair: str, candles: Sequence[dict], tf: Optional[int] = None) -> Optional[Evaluation]:
+    """Evaluate one pair. tf == 10 uses the 10s candle-reversal rule; every other expiry uses the 5-factor engine."""
+    if tf == 10:
+        return evaluate_10s_reversal(pair, candles)
     if len(candles) < MIN_CANDLES:
         return None
     f = compute_factors(candles)
@@ -222,8 +258,9 @@ def evaluate(pair: str, candles: Sequence[dict]) -> Optional[Evaluation]:
     elif not confirmed:
         reason = "doji" if c == o else "reversal"
     return Evaluation(pair=pair, direction=direction, match=match, factors=f, aligned=aligned,
-                      candles=len(candles), last_close=c, last_candle_ts=last["t"],
-                      candle_confirmed=confirmed, clean=(match >= MIN_FACTOR_MATCH and confirmed), reason=reason)
+                      candles=len(candles), last_close=c, last_open=o, last_candle_ts=last["t"],
+                      candle_confirmed=confirmed, clean=(match >= MIN_FACTOR_MATCH and confirmed), reason=reason,
+                      setup="factors")
 
 
 def rank_key(e: Evaluation):

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from indicators import Evaluation
+from indicators import Evaluation, candle_move_bp
 
 TZ = ZoneInfo("America/Port-au-Prince")
 EXPIRIES = {5: "5 sec", 10: "10 sec", 30: "30 sec", 60: "1 min", 300: "5 min"}
@@ -148,14 +148,29 @@ def local_time_str(when: Optional[datetime] = None) -> str:
 
 
 def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> str:
-    f = ev.factors
     direction = "📈 Direction: UP (CALL)" if ev.direction == "UP" else "📉 Direction: DOWN (PUT)"
-    return "\n".join([
+    head = [
         f"📊 Signal for {ev.pair}",
         f"⏱️ Expiry: {expiry_label(tf)}",
         direction,
         f"🕒 Time: {local_time_str(when)}",
         "",
+    ]
+    if tf == 10 or ev.setup == "reversal":
+        closed = "Higher" if ev.last_close > ev.last_open else "Lower"
+        action = "SELL" if ev.direction == "DOWN" else "BUY"
+        move = candle_move_bp(ev.last_open, ev.last_close)
+        return "\n".join(head + [
+            "10s candle reversal",
+            f"Previous 10s candle closed {closed} → {action}",
+            f"Open: {ev.last_open}",
+            f"Close: {ev.last_close}",
+            f"Candle move: {signed_bp(move)}",
+            "",
+            DISCLAIMER,
+        ])
+    f = ev.factors
+    return "\n".join(head + [
         f"Momentum: {signed_bp(f.momentum)}",
         f"Micro-trend: {signed_bp(f.trend)} (R² {f.r2:.2f})",
         f"RSI(5): {f.rsi:.1f}",
