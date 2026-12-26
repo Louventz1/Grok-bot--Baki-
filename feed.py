@@ -31,7 +31,7 @@ CURRENCY_NAME = re.compile(r"^[A-Z]{3}/[A-Z]{3} OTC$")  # OTCharts names currenc
 CANDLE_LIMIT = 60
 SMALL_TIER_MAX = 15
 SCAN_BATCH = 25
-CONCURRENCY = 4
+CONCURRENCY = 6
 
 LIQUID_FX = [
     "EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "USDCAD_otc", "USDCHF_otc", "NZDUSD_otc",
@@ -115,6 +115,10 @@ class OTChartsFeed:
             raise FeedError(f"HTTP {e.code}: {msg}") from None
         except Exception as e:
             raise FeedError(f"{type(e).__name__}: {e}") from None
+
+    async def list_symbols(self, force: bool = False) -> List[str]:
+        """Live 92% currency OTC pairs. Alias used by the clean-setup picker."""
+        return await self.get_symbols(force=force)
 
     async def get_symbols(self, force: bool = False) -> List[str]:
         fresh = self.symbols and time.time() - self._symbols_at < SYMBOLS_TTL

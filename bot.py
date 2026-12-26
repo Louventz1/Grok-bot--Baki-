@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from telegram import InputFile, Update
 from telegram.error import TelegramError
@@ -21,7 +21,8 @@ from telegram.request import HTTPXRequest
 import httpx
 
 from feed import OTChartsFeed, normalize_pair, is_currency_pair as feed_is_currency
-from formatting import (EXPIRIES, expiry_keyboard, expiry_label, format_caption, no_setup_keyboard,
+from formatting import (EXPIRIES, clean_pairs_header, expiry_keyboard, expiry_label, format_caption,
+                        no_clean_pairs_keyboard, no_clean_pairs_text, no_setup_keyboard,
                         picker_keyboard,
                         no_setup_text, pairs_keyboard, parse_callback,
                          signal_keyboard)
@@ -95,6 +96,76 @@ async def compute_signal(st: UserState):
     if ev is None:
         return None, 1, "nodata"
     return ev, 1, ("ok" if ev.clean else "weak")
+
+
+# Clean-setup picker: same evaluate() rules as a live signal, scanned concurrently.
+CLEAN_SCAN_CONCURRENCY = 6
+_clean_sem = asyncio.Semaphore(CLEAN_SCAN_CONCURRENCY)
+_clean_cache: Dict[int, tuple] = {}  # tf -> (stored_at, rows)
+_clean_inflight: Dict[int, asyncio.Future] = {}
+
+
+def clean_cache_ttl(tf: int) -> float:
+    return 5.0 if tf in (5, 10) else 8.0
+
+
+def sort_clean_rows(rows: List[dict]) -> List[dict]:
+    """5/5 first, then 4/5; alphabetical within a match tier."""
+    return sorted(rows, key=lambda r: (-int(r["match"]), str(r["pair"])))
+
+
+async def _evaluate_clean_pair(symbol: str, tf: int) -> Optional[dict]:
+    """Fetch one pair's candles off the event loop and apply the signal clean-setup check."""
+    async with _clean_sem:
+        candles = await feed.candles(symbol, tf)
+    if len(candles) < MIN_CANDLES:
+        return None
+    ev = evaluate(display_pair(symbol), candles)
+    if ev is None or not ev.clean:
+        return None
+    return {"pair": display_pair(symbol), "match": ev.match, "symbol": symbol}
+
+
+async def clean_setup_pairs(tf: int, force: bool = False) -> List[dict]:
+    """92% currency OTC pairs that currently pass the same clean-setup check used for signals."""
+    now = time.time()
+    hit = _clean_cache.get(tf)
+    if not force and hit and now - hit[0] < clean_cache_ttl(tf):
+        return [dict(r) for r in hit[1]]
+    inflight = _clean_inflight.get(tf)
+    if inflight is not None and not force:
+        return [dict(r) for r in await inflight]
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+    _clean_inflight[tf] = fut
+    try:
+        symbols = await feed.list_symbols()
+        results = await asyncio.gather(*(_evaluate_clean_pair(s, tf) for s in symbols))
+        rows = sort_clean_rows([r for r in results if r])
+        _clean_cache[tf] = (time.time(), rows)
+        if not fut.done():
+            fut.set_result(rows)
+        log.info("clean picker tf=%s scanned=%s clean=%s force=%s", tf, len(symbols), len(rows), force)
+        return [dict(r) for r in rows]
+    except Exception as e:
+        if not fut.done():
+            fut.set_exception(e)
+        raise
+    finally:
+        if _clean_inflight.get(tf) is fut:
+            _clean_inflight.pop(tf, None)
+
+
+def is_clean_picker_text(text: str) -> bool:
+    text = text or ""
+    return text.startswith((
+        "👋 Welcome",
+        "Pick an OTC pair",
+        "🔄 Choose",
+        "⚠️",
+        "Clean setup pairs",
+        "⏸️ No 92% currency OTC pair",
+    )) or "Clean setup pairs (92% currency OTC" in text
 
 
 def no_data_text(tf: int, pair: Optional[str] = None) -> str:
@@ -196,12 +267,22 @@ def pair_selected_text(st: UserState) -> str:
             "Tap 📊 New signal when ready, or 🔄 Change pair to switch.")
 
 
-async def prompt_pair(chat_id: int, context: ContextTypes.DEFAULT_TYPE, st: UserState, text: str,
-                      page: int = 0, with_expiry: bool = True) -> None:
-    pairs = [display_pair(p) for p in await feed.get_symbols()]
+async def picker_view(st: UserState, prefix: str, page: int = 0, force: bool = False):
+    """Build the clean-setup picker text and keyboard for the active expiry."""
+    rows = await clean_setup_pairs(st.tf, force=force)
+    pairs = [r["pair"] for r in rows]
     cur = display_pair(st.pair) if st.pair else None
-    kb = picker_keyboard(pairs, page, st.tf, cur, with_expiry)
-    body = f"{text}\n({len(pairs)} currency OTC pairs with 92% payout · Expiry: {expiry_label(st.tf)})"
+    if not pairs:
+        body = f"{prefix}\n\n{no_clean_pairs_text(st.tf)}" if prefix else no_clean_pairs_text(st.tf)
+        return body, no_clean_pairs_keyboard(st.tf), pairs
+    header = clean_pairs_header(st.tf, len(pairs))
+    body = f"{prefix}\n{header}" if prefix else header
+    return body, picker_keyboard(pairs, page, st.tf, cur, True), pairs
+
+
+async def prompt_pair(chat_id: int, context: ContextTypes.DEFAULT_TYPE, st: UserState, text: str,
+                      page: int = 0, with_expiry: bool = True, force: bool = False) -> None:
+    body, kb, _pairs = await picker_view(st, text, page, force=force)
     await safe_send(chat_id, lambda: context.bot.send_message(chat_id, body, reply_markup=kb), "pair picker")
 
 
@@ -220,10 +301,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     st = UserState()  # fresh start: no pair chosen, no auto-scan, default expiry 1 min
     states[chat_id] = st
-    pairs = [display_pair(p) for p in await feed.get_symbols()]
-    kb = picker_keyboard(pairs, 0, st.tf, None, True)
-    text = WELCOME + f"\n\n👇 Select a pair ({len(pairs)} currency OTC pairs with 92% payout):"
-    await safe_send(chat_id, lambda: update.effective_message.reply_text(text, reply_markup=kb), "start")
+    body, kb, _pairs = await picker_view(st, WELCOME + "\n\n👇 Select a clean-setup pair:")
+    await safe_send(chat_id, lambda: update.effective_message.reply_text(body, reply_markup=kb), "start")
 
 
 async def cmd_scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -234,8 +313,7 @@ async def cmd_scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_pairs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     st = state_for(update.effective_chat.id)
-    pairs = [display_pair(p) for p in await feed.get_symbols()]
-    await prompt_pair(update.effective_chat.id, context, st, "🔄 Choose a pair (currency OTC, 92% payout):")
+    await prompt_pair(update.effective_chat.id, context, st, "🔄 Choose a clean-setup pair (currency OTC, 92% payout):")
 
 
 async def cmd_expiry(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -311,16 +389,27 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await send_signal(chat_id, context, st)
         return
+    if action == "refresh":
+        if parsed["tf"] in EXPIRIES:
+            st.tf = parsed["tf"]
+        body, kb, _pairs = await picker_view(st, "🔄 Choose a clean-setup pair (currency OTC, 92% payout):", 0, force=True)
+        msg = q.message
+        if msg and not msg.photo:
+            await safe_send(chat_id, lambda: q.edit_message_text(body, reply_markup=kb), "clean pairs refresh")
+        else:
+            await safe_send(chat_id, lambda: context.bot.send_message(chat_id, body, reply_markup=kb), "clean pairs refresh")
+        return
     if action == "pairs":
         page = parsed["page"] if isinstance(parsed["page"], int) else 0
-        pairs = [display_pair(p) for p in await feed.get_symbols()]
-        cur = display_pair(st.pair) if st.pair else None
         msg_text = (q.message.text or "") if q.message else ""
-        if msg_text.startswith(("🔄 Choose", "Pick an OTC pair", "👋 Welcome", "⚠️")):
-            kb = picker_keyboard(pairs, page, st.tf, cur, True)
-            await safe_send(chat_id, lambda: q.edit_message_reply_markup(reply_markup=kb), "pairs page edit")
+        body, kb, _pairs = await picker_view(st, "🔄 Choose a clean-setup pair (currency OTC, 92% payout):", page)
+        if is_clean_picker_text(msg_text) and q.message and not q.message.photo:
+            # Keep the existing intro line when paging a picker that is already open.
+            if msg_text.startswith("👋 Welcome"):
+                body, kb, _pairs = await picker_view(st, WELCOME + "\n\n👇 Select a clean-setup pair:", page)
+            await safe_send(chat_id, lambda: q.edit_message_text(body, reply_markup=kb), "pairs page edit")
         else:
-            await prompt_pair(chat_id, context, st, "🔄 Choose a pair (currency OTC, 92% payout):", page)
+            await safe_send(chat_id, lambda: context.bot.send_message(chat_id, body, reply_markup=kb), "pair picker")
         return
     if action == "best":
         # Old Scan ALL buttons: open the pair picker instead of scanning all pairs.
@@ -361,24 +450,13 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             confirm = pair_selected_text(st)
             await safe_send(chat_id, lambda: q.edit_message_text(confirm, reply_markup=signal_keyboard(st.tf, st.pair)),
                             "expiry pair-selected edit")
-        elif text.startswith(("👋 Welcome", "Pick an OTC pair", "🔄 Choose", "⚠️")):
-            pairs = [display_pair(p) for p in await feed.get_symbols()]
-            page = 0
-            if msg.reply_markup:
-                for row in msg.reply_markup.inline_keyboard:
-                    for btn in row:
-                        if btn.callback_data == "noop" and "/" in (btn.text or ""):
-                            try:
-                                page = int(btn.text.split("/")[0]) - 1
-                            except ValueError:
-                                page = 0
-            cur = display_pair(st.pair) if st.pair else None
-            kb = picker_keyboard(pairs, page, st.tf, cur, True)
-            new_text = text
-            if "Expiry: " in text:
-                head, _, tail = text.rpartition("Expiry: ")
-                new_text = head + "Expiry: " + expiry_label(st.tf) + ("\n" + tail.split("\n", 1)[1] if "\n" in tail else ")")
-            await safe_send(chat_id, lambda: q.edit_message_text(new_text, reply_markup=kb), "expiry picker edit")
+        elif is_clean_picker_text(text) or text.startswith("⏸️ No 92% currency OTC pair"):
+            # Expiry change on the picker re-filters clean setups for the new tf. No signal.
+            prefix = WELCOME + "\n\n👇 Select a clean-setup pair:" if text.startswith("👋 Welcome") else "🔄 Choose a clean-setup pair (currency OTC, 92% payout):"
+            if text.startswith("⚠️"):
+                prefix = text.split("\n", 1)[0]
+            body, kb, _pairs = await picker_view(st, prefix, 0)
+            await safe_send(chat_id, lambda: q.edit_message_text(body, reply_markup=kb), "expiry picker edit")
         elif text.startswith("⏸️") or "No live Pocket Option" in text:
             await safe_send(chat_id, lambda: q.edit_message_reply_markup(reply_markup=no_setup_keyboard(st.tf, st.pair)),
                             "expiry markup edit")

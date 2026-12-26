@@ -58,6 +58,12 @@ def cb_pair(pair: str, tf: Optional[int] = None) -> str:
     return legacy
 
 
+def cb_refresh(tf: Optional[int] = None) -> str:
+    if tf is None:
+        return "refresh"
+    return _fit(f"refresh:{int(tf)}", "refresh")
+
+
 def cb_pairs(page: int, tf: Optional[int] = None, pair: Optional[str] = None) -> str:
     if tf is None:
         return f"pairs:{int(page)}"
@@ -114,6 +120,10 @@ def parse_callback(data: str) -> dict:
             out["tf"] = as_int(rest[1])
         if len(rest) >= 3 and rest[2]:
             out["pair"] = rest[2]
+    elif head == "refresh" or data == "refresh":
+        out["action"] = "refresh"
+        if rest:
+            out["tf"] = as_int(rest[0])
     elif data in ("noop", "best"):
         out["action"] = data
     return out
@@ -239,3 +249,23 @@ def picker_keyboard(pairs: List[str], page: int, tf: int, current: Optional[str]
         btns = expiry_row_buttons(tf, current)
         rows = [btns[:3], btns[3:]] + rows
     return InlineKeyboardMarkup(rows)
+
+
+def clean_pairs_header(tf: int, count: int) -> str:
+    return f"Clean setup pairs (92% currency OTC · {expiry_label(tf)}): {count} ready"
+
+
+def no_clean_pairs_text(tf: int) -> str:
+    return f"⏸️ No 92% currency OTC pair has a clean setup for {expiry_label(tf)} right now."
+
+
+def no_clean_pairs_keyboard(tf: int) -> InlineKeyboardMarkup:
+    """Empty clean-setup picker: refresh (bypasses the short cache) plus the 5 expiry buttons."""
+    def exp_btn(sec: int, label: str):
+        text = f"✅ ⏱️ {label}" if tf == sec else f"⏱️ {label}"
+        return InlineKeyboardButton(text, callback_data=cb_exp(sec))
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 Refresh clean pairs", callback_data=cb_refresh(tf))],
+        [exp_btn(sec, label) for sec, label in EXPIRY_BUTTONS[:3]],
+        [exp_btn(sec, label) for sec, label in EXPIRY_BUTTONS[3:]],
+    ])
