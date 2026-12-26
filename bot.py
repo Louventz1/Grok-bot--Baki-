@@ -52,7 +52,7 @@ feed = OTChartsFeed()
 @dataclass
 class UserState:
     pair: Optional[str] = None   # None => no pair chosen yet (never auto-scan)
-    tf: int = 60                 # default 1 min
+    tf: int = 5                  # default 5 sec
 
     @property
     def chosen(self) -> bool:
@@ -299,7 +299,7 @@ WELCOME = (
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    st = UserState()  # fresh start: no pair chosen, no auto-scan, default expiry 1 min
+    st = UserState()  # fresh start: no pair chosen, no auto-scan, default expiry 5 sec
     states[chat_id] = st
     body, kb, _pairs = await picker_view(st, WELCOME + "\n\n👇 Select a clean-setup pair:")
     await safe_send(chat_id, lambda: update.effective_message.reply_text(body, reply_markup=kb), "start")
@@ -438,7 +438,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if action == "exp":
         # Expiry taps only change the expiry and move the ✅. They never fire a signal.
-        tf = parsed["sec"] if isinstance(parsed["sec"], int) else 60
+        tf = parsed["sec"] if isinstance(parsed["sec"], int) else 5
         if tf in EXPIRIES:
             st.tf = tf
         msg = q.message

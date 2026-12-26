@@ -174,7 +174,7 @@ class OTChartsFeed:
         if hit and time.time() - hit[0] < ttl:
             self.cache_hits += 1
             return hit[1]
-        tf = TF_REQUEST.get(expiry, 60)
+        tf = TF_REQUEST.get(expiry, 5)
         limit = CANDLE_LIMIT * 2 if expiry == 10 else CANDLE_LIMIT
         async with self._sem:
             hit = self._candles.get(ck)
