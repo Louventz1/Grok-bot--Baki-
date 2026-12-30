@@ -10,8 +10,8 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from indicators import Evaluation, candle_move_bp
 
 TZ = ZoneInfo("America/Port-au-Prince")
-EXPIRIES = {5: "5 sec", 10: "10 sec", 30: "30 sec", 60: "1 min", 300: "5 min"}
-EXPIRY_BUTTONS = [(5, "5s"), (10, "10s"), (30, "30s"), (60, "1m"), (300, "5m")]
+EXPIRIES = {5: "5 sec", 10: "10 sec", 15: "15 sec", 30: "30 sec", 60: "1 min", 300: "5 min"}
+EXPIRY_BUTTONS = [(5, "5s"), (10, "10s"), (15, "15s"), (30, "30s"), (60, "1m"), (300, "5m")]
 DISCLAIMER = "⚠️ Trading involves risk. Signals do not guarantee profit and are not investment advice."
 PAGE_SIZE = 8
 
@@ -156,7 +156,7 @@ def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> 
         f"🕒 Time: {local_time_str(when)}",
         "",
     ]
-    if tf == 5 or ev.setup == "next_candle":
+    if tf in (5, 10, 15, 60) or ev.setup == "next_candle":
         r = ev.readout or {}
         trend = "bullish" if r.get("ema_fast", 0) > r.get("ema_slow", 0) and r.get("price", 0) > r.get("ema_slow", 0) else (
             "bearish" if r.get("ema_fast", 0) < r.get("ema_slow", 0) and r.get("price", 0) < r.get("ema_slow", 0) else "mixed"

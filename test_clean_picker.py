@@ -110,7 +110,7 @@ class CleanPickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(four.match, 4)
 
     async def test_picker_lists_only_clean_92_currency_pairs(self):
-        rows = await bot.clean_setup_pairs(60)
+        rows = await bot.clean_setup_pairs(30)
         pairs = [r["pair"] for r in rows]
         self.assertEqual(pairs, ["EURUSD_otc", "AUDUSD_otc"])
         self.assertNotIn("GBPUSD_otc", pairs)
@@ -125,15 +125,15 @@ class CleanPickerTests(unittest.IsolatedAsyncioTestCase):
             "AAAUSD_otc": four_of_five_candles(),
             "MMMUSD_otc": trend_candles(up=False),
         }
-        rows = await bot.clean_setup_pairs(60, force=True)
+        rows = await bot.clean_setup_pairs(30, force=True)
         self.assertEqual([r["pair"] for r in rows], ["MMMUSD_otc", "ZZZUSD_otc", "AAAUSD_otc"])
 
     async def test_cache_avoids_repeat_fetches_until_refresh(self):
-        await bot.clean_setup_pairs(60)
+        await bot.clean_setup_pairs(30)
         first = len(self.candle_calls)
-        await bot.clean_setup_pairs(60)
+        await bot.clean_setup_pairs(30)
         self.assertEqual(len(self.candle_calls), first)
-        await bot.clean_setup_pairs(60, force=True)
+        await bot.clean_setup_pairs(30, force=True)
         self.assertGreater(len(self.candle_calls), first)
 
     async def test_short_expiry_cache_ttl(self):
@@ -145,24 +145,24 @@ class CleanPickerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_empty_state_has_refresh_and_expiry_buttons(self):
         self.candles = {s: weak_candles() for s in self.symbols}
-        st = bot.UserState(tf=60)
+        st = bot.UserState(tf=30)
         body, kb, pairs = await bot.picker_view(st, "🔄 Choose a clean-setup pair (currency OTC, 92% payout):")
         self.assertEqual(pairs, [])
-        self.assertIn(no_clean_pairs_text(60), body)
+        self.assertIn(no_clean_pairs_text(30), body)
         labels = [btn.text for row in kb.inline_keyboard for btn in row]
         data = [btn.callback_data for row in kb.inline_keyboard for btn in row]
         self.assertIn("🔄 Refresh clean pairs", labels)
         self.assertTrue(any(d.startswith("refresh:") for d in data))
-        for label in ("5s", "10s", "30s", "1m", "5m"):
+        for label in ("5s", "10s", "15s", "30s", "1m", "5m"):
             self.assertTrue(any(label in text for text in labels))
         self.assertFalse(any("Scan ALL" in text for text in labels))
         for callback in data:
             self.assertLessEqual(len(callback.encode("utf-8")), 64)
 
     async def test_picker_header_and_buttons_exclude_weak_pairs(self):
-        st = bot.UserState(tf=60)
+        st = bot.UserState(tf=30)
         body, kb, pairs = await bot.picker_view(st, "")
-        self.assertEqual(body, clean_pairs_header(60, 2))
+        self.assertEqual(body, clean_pairs_header(30, 2))
         labels = [btn.text for row in kb.inline_keyboard for btn in row]
         self.assertTrue(any("EURUSD_otc" in text for text in labels))
         self.assertTrue(any("AUDUSD_otc" in text for text in labels))

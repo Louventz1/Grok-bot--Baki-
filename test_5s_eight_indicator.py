@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import bot
 import feed
-from formatting import cb_pair, format_caption, signal_keyboard
+from formatting import EXPIRIES, cb_exp, cb_pair, expiry_label, format_caption, parse_callback, signal_keyboard
 from indicators import (
     MIN_CANDLES_5S,
     adx_di,
@@ -143,6 +143,24 @@ class EightIndicatorMathTests(unittest.TestCase):
         self.assertAlmostEqual(read["bb_lower"], lower, places=10)
 
 
+class FifteenSecondExpiryTests(unittest.TestCase):
+    def test_fifteen_second_label_button_and_callback(self):
+        self.assertEqual(EXPIRIES[15], "15 sec")
+        self.assertEqual(expiry_label(15), "15 sec")
+        parsed = parse_callback(cb_exp(15, "EURUSD_otc"))
+        self.assertEqual(parsed["action"], "exp")
+        self.assertEqual(parsed["sec"], 15)
+        self.assertEqual(parsed["pair"], "EURUSD_otc")
+        self.assertLessEqual(len(cb_exp(15, "EURUSD_otc").encode("utf-8")), 64)
+        labels = [btn.text for row in signal_keyboard(15, "EURUSD_otc").inline_keyboard for btn in row]
+        self.assertIn("✅ ⏱️ 15s", labels)
+        rows = signal_keyboard(15).inline_keyboard[2:4]
+        self.assertEqual([[btn.text for btn in row] for row in rows], [
+            ["⏱️ 5s", "⏱️ 10s", "✅ ⏱️ 15s"],
+            ["⏱️ 30s", "⏱️ 1m", "⏱️ 5m"],
+        ])
+
+
 class FiveSecondSignalTests(unittest.TestCase):
     def test_uptrend_signals_up_and_is_always_clean(self):
         ev = evaluate("EURUSD_otc", trend_candles(up=True, n=220), tf=5)
@@ -214,12 +232,25 @@ class FiveSecondSignalTests(unittest.TestCase):
             self.assertIn(ev.direction, ("UP", "DOWN"))
             self.assertTrue(ev.clean)
 
-    def test_other_expiries_stay_on_their_own_strategies(self):
+    def test_eight_indicator_expiries_always_signal_without_ai_wording(self):
+        up = trend_candles(up=True, n=80)
+        for tf, label in ((5, "5 sec"), (10, "10 sec"), (15, "15 sec"), (60, "1 min")):
+            ev = evaluate("EURUSD_otc", up, tf=tf)
+            self.assertEqual(ev.setup, "next_candle")
+            self.assertTrue(ev.clean)
+            self.assertIn(ev.direction, ("UP", "DOWN"))
+            self.assertGreaterEqual(ev.confidence, 55)
+            self.assertLessEqual(ev.confidence, 95)
+            caption = format_caption(ev, tf)
+            self.assertIn(f"⏱️ Expiry: {label}", caption)
+            self.assertIn("8-indicator setup", caption)
+            self.assertIn("Confidence:", caption)
+            self.assertNotIn("AI", caption)
+            self.assertNotIn("Factor match:", caption)
+
+    def test_thirty_second_and_five_minute_stay_on_five_factor_strategy(self):
         up = trend_candles(up=True, n=40)
-        ten = evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=10)
-        self.assertEqual(ten.setup, "reversal")
-        self.assertEqual(ten.direction, "DOWN")
-        for tf in (30, 60, 300):
+        for tf in (30, 300):
             ev = evaluate("EURUSD_otc", up, tf=tf)
             baseline = evaluate("EURUSD_otc", up)
             self.assertEqual(ev.setup, "factors")
@@ -254,15 +285,18 @@ class FiveSecondPickerTests(unittest.IsolatedAsyncioTestCase):
         for p in self.patches:
             p.stop()
 
-    async def test_five_second_picker_lists_all_live_pairs_without_candle_scan(self):
-        st = bot.UserState(tf=5)
-        body, kb, pairs = await bot.picker_view(st, "")
-        self.assertEqual(pairs, ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc"])
-        self.assertIn("92% currency OTC pairs · 5 sec: 3", body)
-        self.assertEqual(self.candle_calls, [])
-        labels = [btn.text for row in kb.inline_keyboard for btn in row]
-        for pair in pairs:
-            self.assertTrue(any(pair in text for text in labels))
+    async def test_eight_indicator_pickers_list_all_live_pairs_without_candle_scan(self):
+        for tf, label in ((5, "5 sec"), (10, "10 sec"), (15, "15 sec"), (60, "1 min")):
+            self.candle_calls.clear()
+            st = bot.UserState(tf=tf)
+            body, kb, pairs = await bot.picker_view(st, "")
+            self.assertEqual(pairs, ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc"])
+            self.assertIn(f"92% currency OTC pairs · {label}: 3", body)
+            self.assertEqual(self.candle_calls, [])
+            labels = [btn.text for row in kb.inline_keyboard for btn in row]
+            for pair in pairs:
+                self.assertTrue(any(pair in text for text in labels))
+            self.assertTrue(any("15s" in text for text in labels))
 
     async def test_selecting_five_second_pair_does_not_fire_signal(self):
         sent = []
@@ -306,6 +340,63 @@ class FiveSecondFeedTests(unittest.IsolatedAsyncioTestCase):
         ev = evaluate("EURUSD_otc", out, tf=5)
         self.assertTrue(ev.clean)
         self.assertTrue(ev.readout["ema_fallback"])
+
+    async def test_feed_aggregates_fifteen_second_candles_from_five_second_bars(self):
+        live = feed.OTChartsFeed()
+        seen = {}
+
+        def fake_get(path, params=None):
+            seen["params"] = params
+            bars = []
+            price = 1.0
+            for i in range(10):
+                bars.append({
+                    "time": i * 5,
+                    "open": price,
+                    "high": price + 0.001,
+                    "low": price - 0.001,
+                    "close": price + 0.0004,
+                })
+                price += 0.0004
+            return {"candles": bars}
+
+        live._get_sync = fake_get
+        with patch.object(feed, "api_key", return_value="test-key"):
+            out = await live.candles("EURUSD_otc", 15)
+        self.assertEqual(feed.TF_REQUEST[15], 5)
+        self.assertEqual(feed.CACHE_TTL[15], 3)
+        self.assertEqual(seen["params"]["tf"], 5)
+        self.assertEqual(seen["params"]["limit"], 500)
+        self.assertTrue(out)
+        for bar in out:
+            self.assertEqual(bar["t"] % 15, 0)
+            self.assertGreaterEqual(bar["n"], 3)
+
+    async def test_feed_requests_250_one_minute_candles_and_falls_back_under_200(self):
+        live = feed.OTChartsFeed()
+        seen = {}
+
+        def fake_get(path, params=None):
+            seen["params"] = params
+            return {"candles": [
+                {"time": i * 60, "open": 1.0, "high": 1.001, "low": 0.999, "close": 1.0003}
+                for i in range(91)
+            ]}
+
+        live._get_sync = fake_get
+        with patch.object(feed, "api_key", return_value="test-key"):
+            out = await live.candles("EURUSD_otc", 60)
+        self.assertEqual(seen["params"]["tf"], 60)
+        self.assertEqual(seen["params"]["limit"], 250)
+        self.assertEqual(len(out), 90)
+        ev = evaluate("EURUSD_otc", out, tf=60)
+        self.assertTrue(ev.clean)
+        self.assertEqual(ev.setup, "next_candle")
+        self.assertTrue(ev.readout["ema_fallback"])
+        caption = format_caption(ev, 60)
+        self.assertIn("⏱️ Expiry: 1 min", caption)
+        self.assertIn("8-indicator setup", caption)
+        self.assertNotIn("AI", caption)
 
 
 def _ema_last(values, period):

@@ -23,8 +23,8 @@ log = logging.getLogger("grok.feed")
 BASE_URL = "https://otcharts.com"
 VENUE = "otc"
 
-TF_REQUEST = {5: 5, 10: 5, 30: 30, 60: 60, 300: 300}   # expiry seconds -> OTCharts tf
-CACHE_TTL = {5: 1, 10: 2, 30: 5, 60: 10, 300: 20}    # cache lifetime per expiry (seconds)
+TF_REQUEST = {5: 5, 10: 5, 15: 5, 30: 30, 60: 60, 300: 300}   # expiry seconds -> OTCharts tf
+CACHE_TTL = {5: 1, 10: 2, 15: 3, 30: 5, 60: 10, 300: 20}    # cache lifetime per expiry (seconds)
 SYMBOLS_TTL = 60           # refresh symbol list + live payouts every 60s (on demand)
 REQUIRED_PAYOUT = 92       # only pairs whose live OTCharts payout is exactly 92%
 CURRENCY_NAME = re.compile(r"^[A-Z]{3}/[A-Z]{3} OTC$")  # OTCharts names currency pairs like "EUR/USD OTC"
@@ -175,10 +175,10 @@ class OTChartsFeed:
             self.cache_hits += 1
             return hit[1]
         tf = TF_REQUEST.get(expiry, 5)
-        if expiry == 5:
-            limit = 250  # enough closed 5s bars for EMA 200 when OTCharts serves them
-        elif expiry == 10:
-            limit = CANDLE_LIMIT * 2
+        if expiry in (5, 60):
+            limit = 250  # enough native bars for EMA 200 when OTCharts serves them
+        elif expiry in (10, 15):
+            limit = 500  # 5s bars to aggregate; OTCharts may still return fewer
         else:
             limit = CANDLE_LIMIT
         async with self._sem:
@@ -212,11 +212,12 @@ class OTChartsFeed:
         bars.sort(key=lambda b: b["t"])
         if bars:
             bars = bars[:-1]  # newest bar may still be forming -> closed candles only
-        if expiry == 10:
-            # OTCharts serves 5s bars for this expiry; fold them into closed 10s OHLC buckets.
-            agg = aggregate(bars, 10)
-            if agg and agg[-1]["n"] < 2:
-                agg = agg[:-1]  # incomplete trailing 10s bucket
+        if expiry in (10, 15):
+            # OTCharts serves 5s bars for these expiries; fold them into closed OHLC buckets.
+            need = expiry // 5
+            agg = aggregate(bars, expiry)
+            if agg and agg[-1]["n"] < need:
+                agg = agg[:-1]  # incomplete trailing bucket
             bars = agg
         self._candles[ck] = (time.time(), bars)
         self.last_error = None

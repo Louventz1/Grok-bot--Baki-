@@ -94,6 +94,11 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         labels = _labels(markup)
         for _sec, label in EXPIRY_BUTTONS:
             self.assertTrue(any(label in text for text in labels))
+        expiry_rows = markup.inline_keyboard[:2]
+        self.assertEqual([[btn.text.replace("✅ ", "") for btn in row] for row in expiry_rows], [
+            ["⏱️ 5s", "⏱️ 10s", "⏱️ 15s"],
+            ["⏱️ 30s", "⏱️ 1m", "⏱️ 5m"],
+        ])
         text = kwargs["text"] if "text" in kwargs else message.reply_text.await_args.args[0]
         self.assertIn("92% currency OTC pairs · 5 sec", text)
         self.assertIn("EURUSD_otc", labels)
@@ -124,7 +129,7 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         async def fake_signal(chat_id, context, st):
             sent_signals.append(st.tf)
 
-        for sec, label in ((10, "10s"), (30, "30s"), (60, "1m"), (300, "5m"), (5, "5s")):
+        for sec, label in ((10, "10s"), (15, "15s"), (30, "30s"), (60, "1m"), (300, "5m"), (5, "5s")):
             query = MagicMock()
             query.data = cb_exp(sec)
             query.message = SimpleNamespace(
@@ -145,8 +150,8 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(parse_callback(query.data)["sec"], sec)
             markup = query.edit_message_text.await_args.kwargs["reply_markup"]
             self.assertEqual(_selected_expiry(markup), [f"✅ ⏱️ {label}"])
-            if sec == 5:
-                self.assertNotIn(5, self.scan_tfs)
+            if sec in (5, 10, 15, 60):
+                self.assertNotIn(sec, self.scan_tfs)
             else:
                 self.assertIn(sec, self.scan_tfs)
         self.assertEqual(sent_signals, [])

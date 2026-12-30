@@ -26,7 +26,7 @@ from formatting import (EXPIRIES, clean_pairs_header, expiry_keyboard, expiry_la
                         picker_keyboard,
                         no_setup_text, pairs_keyboard, parse_callback,
                          signal_keyboard)
-from indicators import MIN_CANDLES, MIN_CANDLES_5S, evaluate, scan
+from indicators import EIGHT_INDICATOR_TFS, MIN_CANDLES, MIN_CANDLES_8, evaluate, scan
 
 BASE = Path(__file__).resolve().parent
 UP_IMG = BASE / "assets" / "up.jpg"
@@ -90,12 +90,7 @@ async def compute_signal(st: UserState):
             return None, 0, "ineligible"
         pair = match[0]
     c = await feed.candles(pair, st.tf)
-    if st.tf == 10:
-        min_needed = 1
-    elif st.tf == 5:
-        min_needed = MIN_CANDLES_5S
-    else:
-        min_needed = MIN_CANDLES
+    min_needed = MIN_CANDLES_8 if st.tf in EIGHT_INDICATOR_TFS else MIN_CANDLES
     if len(c) < min_needed:
         return None, 1, "nodata"
     ev = evaluate(display_pair(pair), c, st.tf)
@@ -281,11 +276,11 @@ def pair_selected_text(st: UserState) -> str:
 async def picker_view(st: UserState, prefix: str, page: int = 0, force: bool = False):
     """Build the pair picker for the active expiry.
 
-    5s lists every live 92% currency OTC pair immediately. Other expiries keep the
-    clean-setup filter (10s reversal, or the 5-factor gate on 30s/1m/5m).
+    5s, 10s, 15s, and 1m list every live 92% currency OTC pair immediately.
+    30s and 5m keep the 5-factor clean-setup filter.
     """
     cur = display_pair(st.pair) if st.pair else None
-    if st.tf == 5:
+    if st.tf in EIGHT_INDICATOR_TFS:
         pairs = sorted(display_pair(s) for s in await feed.list_symbols())
         if not pairs:
             empty = "No live 92% currency OTC pairs available right now."
@@ -315,7 +310,7 @@ WELCOME = (
     "I analyze live Pocket Option OTC pairs with a 5-factor engine:\n"
     "Momentum (bp) · Micro-trend (bp + R²) · RSI(5) · Stochastic(5,3) · MACD(3,6,3) → Factor match X/5\n\n"
     "1️⃣ Pick an OTC pair below\n"
-    "2️⃣ Choose an expiry: 5s · 10s · 30s · 1m · 5m\n"
+    "2️⃣ Choose an expiry: 5s · 10s · 15s · 30s · 1m · 5m\n"
     "3️⃣ Tap 📊 New signal\n\n"
     "Commands: /pairs · /expiry · /status"
 )

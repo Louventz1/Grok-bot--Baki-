@@ -18,7 +18,9 @@ TREND_WINDOW = 10          # closes used for the regression
 STRONG_R2 = 0.60           # minimum R^2 for the micro-trend factor to count as aligned
 MIN_FACTOR_MATCH = 4       # minimum aligned factors (4/5 or 5/5) required to send a signal
 MIN_CANDLES = 15           # minimum closed candles required to evaluate a pair
-MIN_CANDLES_5S = 30        # 5s 8-indicator read needs MACD(12,20,9) history; EMA 200 falls back if shorter
+MIN_CANDLES_5S = 30        # 8-indicator read needs MACD(12,20,9) history; EMA 200 falls back if shorter
+MIN_CANDLES_8 = MIN_CANDLES_5S
+EIGHT_INDICATOR_TFS = (5, 10, 15, 60)
 
 
 def momentum_bp(closes: Sequence[float], lookback: int = MOMENTUM_LOOKBACK) -> float:
@@ -481,14 +483,11 @@ def evaluate_5s_next_candle(pair: str, candles: Sequence[dict]) -> Optional[Eval
 def evaluate(pair: str, candles: Sequence[dict], tf: Optional[int] = None) -> Optional[Evaluation]:
     """Evaluate one pair.
 
-    tf == 5 predicts the next 5s candle with no clean-setup gate.
-    tf == 10 uses the 10s candle-reversal rule.
-    Every other expiry uses the 5-factor engine.
+    tf in (5, 10, 15, 60) uses the 8-indicator next-candle setup with no clean-setup gate.
+    30s and 5m use the 5-factor engine.
     """
-    if tf == 5:
+    if tf in EIGHT_INDICATOR_TFS:
         return evaluate_5s_next_candle(pair, candles)
-    if tf == 10:
-        return evaluate_10s_reversal(pair, candles)
     if len(candles) < MIN_CANDLES:
         return None
     f = compute_factors(candles)

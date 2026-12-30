@@ -1,4 +1,4 @@
-"""10-second expiry uses candle reversal; other expiries keep the 5-factor engine."""
+"""10-second expiry uses the 8-indicator setup on aggregated 10s candles."""
 from __future__ import annotations
 
 import unittest
@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import bot
 import feed
-from formatting import format_caption, signal_keyboard
+from formatting import EXPIRIES, cb_exp, expiry_label, format_caption, parse_callback, signal_keyboard
 from indicators import evaluate
 
 
@@ -21,7 +21,7 @@ def trend_candles(up=True, n=40, step=0.001):
         open_ = price
         close = price + (step if up else -step)
         candles.append({
-            "t": i * 60,
+            "t": i * 10,
             "o": open_,
             "h": max(open_, close) + 0.00005,
             "l": min(open_, close) - 0.00005,
@@ -31,28 +31,44 @@ def trend_candles(up=True, n=40, step=0.001):
     return candles
 
 
-class TenSecondReversalTests(unittest.IsolatedAsyncioTestCase):
-    def test_green_10s_candle_signals_down(self):
-        ev = evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=10)
-        self.assertEqual(ev.direction, "DOWN")
-        self.assertTrue(ev.clean)
-        self.assertEqual(ev.setup, "reversal")
-        self.assertEqual(ev.reason, "")
+class TenSecondEightIndicatorTests(unittest.IsolatedAsyncioTestCase):
+    def test_10s_label_and_callback(self):
+        self.assertEqual(EXPIRIES[10], "10 sec")
+        self.assertEqual(expiry_label(10), "10 sec")
+        self.assertEqual(parse_callback(cb_exp(10))["sec"], 10)
+        self.assertLessEqual(len(cb_exp(10, "EURUSD_otc").encode("utf-8")), 64)
 
-    def test_red_10s_candle_signals_up(self):
-        ev = evaluate("EURUSD_otc", [candle(1.002, 1.0)], tf=10)
-        self.assertEqual(ev.direction, "UP")
-        self.assertTrue(ev.clean)
-        self.assertEqual(ev.setup, "reversal")
+    def test_10s_uses_eight_indicator_engine_and_always_signals(self):
+        up = evaluate("EURUSD_otc", trend_candles(up=True, n=80), tf=10)
+        down = evaluate("EURUSD_otc", trend_candles(up=False, n=80), tf=10)
+        self.assertEqual(up.setup, "next_candle")
+        self.assertEqual(down.setup, "next_candle")
+        self.assertEqual(up.direction, "UP")
+        self.assertEqual(down.direction, "DOWN")
+        self.assertTrue(up.clean)
+        self.assertTrue(down.clean)
+        self.assertGreaterEqual(up.confidence, 55)
+        self.assertLessEqual(up.confidence, 95)
+        # A single green candle is not enough history for the 8-indicator read.
+        self.assertIsNone(evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=10))
 
-    def test_flat_10s_candle_is_doji_and_not_clean(self):
-        ev = evaluate("EURUSD_otc", [candle(1.0, 1.0)], tf=10)
-        self.assertFalse(ev.clean)
-        self.assertEqual(ev.reason, "doji")
+    def test_10s_caption_is_eight_indicator_setup_without_ai(self):
+        ev = evaluate("EURUSD_otc", trend_candles(up=True, n=80), tf=10)
+        caption = format_caption(ev, 10)
+        self.assertIn("⏱️ Expiry: 10 sec", caption)
+        self.assertIn("8-indicator setup", caption)
+        self.assertIn("Confidence:", caption)
+        self.assertNotIn("AI", caption)
+        self.assertNotIn("10s candle reversal", caption)
+        self.assertNotIn("Factor match:", caption)
+        labels = [btn.text for row in signal_keyboard(10, "EURUSD_otc").inline_keyboard for btn in row]
+        self.assertIn("📊 New signal", labels)
+        self.assertTrue(any("10s" in text for text in labels))
+        self.assertTrue(any("15s" in text for text in labels))
 
-    def test_other_expiries_still_use_five_factor_strategy(self):
+    def test_thirty_second_and_five_minute_still_use_five_factor_strategy(self):
         up = trend_candles(up=True)
-        for tf in (30, 60, 300):
+        for tf in (30, 300):
             ev = evaluate("EURUSD_otc", up, tf=tf)
             baseline = evaluate("EURUSD_otc", up)
             self.assertEqual(ev.setup, "factors")
@@ -61,57 +77,26 @@ class TenSecondReversalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ev.clean, baseline.clean)
             self.assertGreaterEqual(ev.match, 4)
             self.assertTrue(ev.clean)
-        # 5s uses the 8-indicator next-candle read, not the 5-factor gate.
-        five = evaluate("EURUSD_otc", up, tf=5)
-        self.assertEqual(five.setup, "next_candle")
-        self.assertTrue(five.clean)
-        self.assertIn(five.direction, ("UP", "DOWN"))
-        # A green candle alone is not enough for the 5s indicator history.
-        short = evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=5)
-        self.assertIsNone(short)
 
-    def test_10s_caption_describes_reversal_not_factor_match(self):
-        down = evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=10)
-        caption = format_caption(down, 10)
-        self.assertIn("⏱️ Expiry: 10 sec", caption)
-        self.assertIn("📉 Direction: DOWN (PUT)", caption)
-        self.assertIn("Previous 10s candle closed Higher → SELL", caption)
-        self.assertIn("Open: 1.0", caption)
-        self.assertIn("Close: 1.002", caption)
-        self.assertIn("Candle move:", caption)
-        self.assertNotIn("Factor match:", caption)
-        self.assertNotIn("Momentum:", caption)
-
-        up = evaluate("EURUSD_otc", [candle(1.002, 1.0)], tf=10)
-        up_caption = format_caption(up, 10)
-        self.assertIn("📈 Direction: UP (CALL)", up_caption)
-        self.assertIn("Previous 10s candle closed Lower → BUY", up_caption)
-
-        labels = [btn.text for row in signal_keyboard(10, "EURUSD_otc").inline_keyboard for btn in row]
-        self.assertIn("📊 New signal", labels)
-        self.assertTrue(any("10s" in text for text in labels))
-
-    async def test_10s_picker_keeps_only_non_doji_pairs(self):
-        bot._clean_cache.clear()
-        bot._clean_inflight.clear()
-        candles = {
-            "EURUSD_otc": [candle(1.0, 1.002)],
-            "GBPUSD_otc": [candle(1.0, 1.0)],
-            "USDJPY_otc": [],  # failed / 503 fetch
-            "AUDUSD_otc": [candle(1.002, 1.0)],
-        }
+    async def test_10s_picker_lists_all_live_pairs_without_candle_scan(self):
+        bot.states.clear()
+        candle_calls = []
 
         async def list_symbols(force=False):
-            return list(candles)
+            return ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc"]
 
         async def fake_candles(symbol, expiry):
-            self.assertEqual(expiry, 10)
-            return list(candles[symbol])
+            candle_calls.append((symbol, expiry))
+            return trend_candles(n=40)
 
         with patch.object(bot.feed, "list_symbols", side_effect=list_symbols), \
              patch.object(bot.feed, "candles", side_effect=fake_candles):
-            rows = await bot.clean_setup_pairs(10, force=True)
-        self.assertEqual([r["pair"] for r in rows], ["AUDUSD_otc", "EURUSD_otc"])
+            body, kb, pairs = await bot.picker_view(bot.UserState(tf=10), "")
+        self.assertEqual(pairs, ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc"])
+        self.assertIn("92% currency OTC pairs · 10 sec: 3", body)
+        self.assertEqual(candle_calls, [])
+        labels = [btn.text for row in kb.inline_keyboard for btn in row]
+        self.assertTrue(any("15s" in text for text in labels))
 
     async def test_feed_returns_closed_10s_candles_from_5s_bars(self):
         live = feed.OTChartsFeed()
@@ -138,6 +123,7 @@ class TenSecondReversalTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(feed, "api_key", return_value="test-key"):
             out = await live.candles("EURUSD_otc", 10)
         self.assertEqual(seen["params"]["tf"], 5)
+        self.assertEqual(seen["params"]["limit"], 500)
         self.assertTrue(out)
         for bar in out:
             self.assertEqual(bar["t"] % 10, 0)
