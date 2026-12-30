@@ -177,7 +177,7 @@ class FiveSecondSignalTests(unittest.TestCase):
         ev = evaluate("EURUSD_otc", trend_candles(up=True, n=220), tf=5)
         caption = format_caption(ev, 5)
         self.assertIn("📈 Direction: UP (CALL)", caption)
-        self.assertIn("AI Next-Candle · 8-indicator read", caption)
+        self.assertIn("8-indicator setup", caption)
         self.assertIn("Trend: EMA 50 / EMA 200", caption)
         self.assertIn("ROC(10):", caption)
         self.assertIn("RSI(14):", caption)
@@ -187,7 +187,8 @@ class FiveSecondSignalTests(unittest.TestCase):
         self.assertIn("-DI", caption)
         self.assertIn("MACD(12,20,9):", caption)
         self.assertIn("Bollinger(20,2):", caption)
-        self.assertIn("AI Confidence:", caption)
+        self.assertIn("Confidence:", caption)
+        self.assertNotIn("AI", caption)
         self.assertNotIn("Factor match:", caption)
         self.assertLessEqual(len(caption), 1024)
         labels = [btn.text for row in signal_keyboard(5, "EURUSD_otc").inline_keyboard for btn in row]
@@ -199,6 +200,19 @@ class FiveSecondSignalTests(unittest.TestCase):
         caption = format_caption(ev, 5)
         self.assertIn("EMA 90 fallback", caption)
         self.assertIn("📉 Direction: DOWN (PUT)", caption)
+        self.assertNotIn("AI", caption)
+
+    def test_five_second_captions_contain_no_ai_wording(self):
+        for up, n in ((True, 220), (False, 90), (True, 40)):
+            ev = evaluate("EURUSD_otc", trend_candles(up=up, n=n), tf=5)
+            caption = format_caption(ev, 5)
+            self.assertNotIn("AI", caption)
+            self.assertNotIn("AI Confidence", caption)
+            self.assertNotIn("AI Next-Candle", caption)
+            self.assertIn("8-indicator setup", caption)
+            self.assertIn("Confidence:", caption)
+            self.assertIn(ev.direction, ("UP", "DOWN"))
+            self.assertTrue(ev.clean)
 
     def test_other_expiries_stay_on_their_own_strategies(self):
         up = trend_candles(up=True, n=40)

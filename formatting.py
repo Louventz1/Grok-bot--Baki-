@@ -163,7 +163,7 @@ def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> 
         )
         slow_label = "EMA 200" if not r.get("ema_fallback") else f"EMA {int(r.get('ema_slow_period') or 0)} fallback"
         return "\n".join(head + [
-            "AI Next-Candle · 8-indicator read",
+            "8-indicator setup",
             f"Trend: EMA 50 / {slow_label} {trend}",
             f"ROC({int(r.get('roc_period') or 10)}): {r.get('roc', 0):+.3f}%",
             f"RSI(14): {r.get('rsi', 0):.1f}",
@@ -171,7 +171,7 @@ def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> 
             f"ADX(14): {r.get('adx', 0):.1f} · +DI {r.get('plus_di', 0):.1f} · -DI {r.get('minus_di', 0):.1f}",
             f"MACD(12,20,9): hist {r.get('macd_hist', 0):+.6f}",
             f"Bollinger(20,2): pos {r.get('bb_pos', 0):.2f}",
-            f"AI Confidence: {ev.confidence:.0f}%",
+            f"Confidence: {ev.confidence:.0f}%",
             "",
             DISCLAIMER,
         ])
