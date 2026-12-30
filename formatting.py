@@ -158,13 +158,19 @@ def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> 
     ]
     if tf in (5, 10, 15, 60) or ev.setup == "next_candle":
         r = ev.readout or {}
-        trend = "bullish" if r.get("ema_fast", 0) > r.get("ema_slow", 0) and r.get("price", 0) > r.get("ema_slow", 0) else (
-            "bearish" if r.get("ema_fast", 0) < r.get("ema_slow", 0) and r.get("price", 0) < r.get("ema_slow", 0) else "mixed"
-        )
-        slow_label = "EMA 200" if not r.get("ema_fallback") else f"EMA {int(r.get('ema_slow_period') or 0)} fallback"
+        trend = r.get("trend")
+        if trend not in ("Uptrend", "Downtrend"):
+            ema_fast = float(r.get("ema_fast") or 0)
+            ema_slow = float(r.get("ema_slow") or 0)
+            price = float(r.get("price") or 0)
+            if ema_fast > ema_slow or (ema_fast == ema_slow and price >= ema_fast):
+                trend = "Uptrend"
+            else:
+                trend = "Downtrend"
+        trend_mark = "📈" if trend == "Uptrend" else "📉"
         return "\n".join(head + [
             "8-indicator setup",
-            f"Trend: EMA 50 / {slow_label} {trend}",
+            f"Trend (EMA 50/200): {trend} {trend_mark}",
             f"ROC({int(r.get('roc_period') or 10)}): {r.get('roc', 0):+.3f}%",
             f"RSI(14): {r.get('rsi', 0):.1f}",
             f"ATR%(14): {r.get('atr_pct', 0):.3f}%",

@@ -57,6 +57,7 @@ class TenSecondEightIndicatorTests(unittest.IsolatedAsyncioTestCase):
         caption = format_caption(ev, 10)
         self.assertIn("⏱️ Expiry: 10 sec", caption)
         self.assertIn("8-indicator setup", caption)
+        self.assertIn("Trend (EMA 50/200): Uptrend 📈", caption)
         self.assertIn("Confidence:", caption)
         self.assertNotIn("AI", caption)
         self.assertNotIn("10s candle reversal", caption)

@@ -381,7 +381,17 @@ def five_second_readout(candles: Sequence[dict]) -> dict:
         "bb_upper": bb_upper,
         "bb_lower": bb_lower,
         "bb_pos": bb_pos,
+        "trend": trend_label(ema_fast, ema_slow, price),
     }
+
+
+def trend_label(ema_fast: float, ema_slow: float, price: float) -> str:
+    """Plain trend word from EMA 50 vs the long EMA, with price vs EMA 50 on a tie."""
+    if ema_fast > ema_slow:
+        return "Uptrend"
+    if ema_fast < ema_slow:
+        return "Downtrend"
+    return "Uptrend" if price >= ema_fast else "Downtrend"
 
 
 def evaluate_5s_next_candle(pair: str, candles: Sequence[dict]) -> Optional[Evaluation]:

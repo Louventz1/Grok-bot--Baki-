@@ -196,7 +196,10 @@ class FiveSecondSignalTests(unittest.TestCase):
         caption = format_caption(ev, 5)
         self.assertIn("📈 Direction: UP (CALL)", caption)
         self.assertIn("8-indicator setup", caption)
-        self.assertIn("Trend: EMA 50 / EMA 200", caption)
+        self.assertIn("Trend (EMA 50/200): Uptrend 📈", caption)
+        self.assertNotIn("bullish", caption)
+        self.assertNotIn("bearish", caption)
+        self.assertNotIn("mixed", caption)
         self.assertIn("ROC(10):", caption)
         self.assertIn("RSI(14):", caption)
         self.assertIn("ATR%(14):", caption)
@@ -216,9 +219,27 @@ class FiveSecondSignalTests(unittest.TestCase):
     def test_caption_notes_ema_fallback_under_200_candles(self):
         ev = evaluate("EURUSD_otc", trend_candles(up=False, n=90), tf=5)
         caption = format_caption(ev, 5)
-        self.assertIn("EMA 90 fallback", caption)
+        self.assertIn("Trend (EMA 50/200): Downtrend 📉", caption)
         self.assertIn("📉 Direction: DOWN (PUT)", caption)
         self.assertNotIn("AI", caption)
+        self.assertTrue(ev.readout["ema_fallback"])
+
+    def test_caption_trend_is_uptrend_or_downtrend(self):
+        rising = evaluate("EURUSD_otc", trend_candles(up=True, n=220), tf=5)
+        falling = evaluate("EURUSD_otc", trend_candles(up=False, n=220), tf=5)
+        rising_caption = format_caption(rising, 5)
+        falling_caption = format_caption(falling, 5)
+        self.assertIn("Trend (EMA 50/200): Uptrend 📈", rising_caption)
+        self.assertIn("Trend (EMA 50/200): Downtrend 📉", falling_caption)
+        self.assertNotIn("bullish", rising_caption)
+        self.assertNotIn("bearish", falling_caption)
+        for tf in (5, 10, 15, 60):
+            up_caption = format_caption(evaluate("EURUSD_otc", trend_candles(up=True, n=80), tf=tf), tf)
+            down_caption = format_caption(evaluate("EURUSD_otc", trend_candles(up=False, n=80), tf=tf), tf)
+            self.assertIn("Uptrend", up_caption)
+            self.assertIn("Downtrend", down_caption)
+            self.assertNotIn("bullish", up_caption)
+            self.assertNotIn("bearish", down_caption)
 
     def test_five_second_captions_contain_no_ai_wording(self):
         for up, n in ((True, 220), (False, 90), (True, 40)):
