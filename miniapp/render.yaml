@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: grok-trading-miniapp
+    runtime: node
+    plan: free
+    rootDir: miniapp
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: OTCHARTS_API_KEY
+        sync: false
