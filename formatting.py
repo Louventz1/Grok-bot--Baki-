@@ -156,6 +156,25 @@ def format_caption(ev: Evaluation, tf: int, when: Optional[datetime] = None) -> 
         f"🕒 Time: {local_time_str(when)}",
         "",
     ]
+    if tf == 5 or ev.setup == "next_candle":
+        r = ev.readout or {}
+        trend = "bullish" if r.get("ema_fast", 0) > r.get("ema_slow", 0) and r.get("price", 0) > r.get("ema_slow", 0) else (
+            "bearish" if r.get("ema_fast", 0) < r.get("ema_slow", 0) and r.get("price", 0) < r.get("ema_slow", 0) else "mixed"
+        )
+        slow_label = "EMA 200" if not r.get("ema_fallback") else f"EMA {int(r.get('ema_slow_period') or 0)} fallback"
+        return "\n".join(head + [
+            "AI Next-Candle · 8-indicator read",
+            f"Trend: EMA 50 / {slow_label} {trend}",
+            f"ROC({int(r.get('roc_period') or 10)}): {r.get('roc', 0):+.3f}%",
+            f"RSI(14): {r.get('rsi', 0):.1f}",
+            f"ATR%(14): {r.get('atr_pct', 0):.3f}%",
+            f"ADX(14): {r.get('adx', 0):.1f} · +DI {r.get('plus_di', 0):.1f} · -DI {r.get('minus_di', 0):.1f}",
+            f"MACD(12,20,9): hist {r.get('macd_hist', 0):+.6f}",
+            f"Bollinger(20,2): pos {r.get('bb_pos', 0):.2f}",
+            f"AI Confidence: {ev.confidence:.0f}%",
+            "",
+            DISCLAIMER,
+        ])
     if tf == 10 or ev.setup == "reversal":
         closed = "Higher" if ev.last_close > ev.last_open else "Lower"
         action = "SELL" if ev.direction == "DOWN" else "BUY"

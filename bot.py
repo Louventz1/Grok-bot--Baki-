@@ -26,7 +26,7 @@ from formatting import (EXPIRIES, clean_pairs_header, expiry_keyboard, expiry_la
                         picker_keyboard,
                         no_setup_text, pairs_keyboard, parse_callback,
                          signal_keyboard)
-from indicators import MIN_CANDLES, evaluate, scan
+from indicators import MIN_CANDLES, MIN_CANDLES_5S, evaluate, scan
 
 BASE = Path(__file__).resolve().parent
 UP_IMG = BASE / "assets" / "up.jpg"
@@ -90,7 +90,12 @@ async def compute_signal(st: UserState):
             return None, 0, "ineligible"
         pair = match[0]
     c = await feed.candles(pair, st.tf)
-    min_needed = 1 if st.tf == 10 else MIN_CANDLES
+    if st.tf == 10:
+        min_needed = 1
+    elif st.tf == 5:
+        min_needed = MIN_CANDLES_5S
+    else:
+        min_needed = MIN_CANDLES
     if len(c) < min_needed:
         return None, 1, "nodata"
     ev = evaluate(display_pair(pair), c, st.tf)
@@ -168,8 +173,10 @@ def is_clean_picker_text(text: str) -> bool:
         "🔄 Choose",
         "⚠️",
         "Clean setup pairs",
+        "92% currency OTC pairs",
         "⏸️ No 92% currency OTC pair",
-    )) or "Clean setup pairs (92% currency OTC" in text
+        "No live 92% currency OTC pairs",
+    )) or "Clean setup pairs (92% currency OTC" in text or "92% currency OTC pairs" in text
 
 
 def no_data_text(tf: int, pair: Optional[str] = None) -> str:
@@ -272,10 +279,23 @@ def pair_selected_text(st: UserState) -> str:
 
 
 async def picker_view(st: UserState, prefix: str, page: int = 0, force: bool = False):
-    """Build the clean-setup picker text and keyboard for the active expiry."""
+    """Build the pair picker for the active expiry.
+
+    5s lists every live 92% currency OTC pair immediately. Other expiries keep the
+    clean-setup filter (10s reversal, or the 5-factor gate on 30s/1m/5m).
+    """
+    cur = display_pair(st.pair) if st.pair else None
+    if st.tf == 5:
+        pairs = sorted(display_pair(s) for s in await feed.list_symbols())
+        if not pairs:
+            empty = "No live 92% currency OTC pairs available right now."
+            body = f"{prefix}\n\n{empty}" if prefix else empty
+            return body, no_clean_pairs_keyboard(st.tf), pairs
+        header = f"92% currency OTC pairs · {expiry_label(st.tf)}: {len(pairs)}"
+        body = f"{prefix}\n{header}" if prefix else header
+        return body, picker_keyboard(pairs, page, st.tf, cur, True), pairs
     rows = await clean_setup_pairs(st.tf, force=force)
     pairs = [r["pair"] for r in rows]
-    cur = display_pair(st.pair) if st.pair else None
     if not pairs:
         body = f"{prefix}\n\n{no_clean_pairs_text(st.tf)}" if prefix else no_clean_pairs_text(st.tf)
         return body, no_clean_pairs_keyboard(st.tf), pairs

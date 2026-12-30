@@ -52,7 +52,7 @@ class TenSecondReversalTests(unittest.IsolatedAsyncioTestCase):
 
     def test_other_expiries_still_use_five_factor_strategy(self):
         up = trend_candles(up=True)
-        for tf in (5, 30, 60, 300):
+        for tf in (30, 60, 300):
             ev = evaluate("EURUSD_otc", up, tf=tf)
             baseline = evaluate("EURUSD_otc", up)
             self.assertEqual(ev.setup, "factors")
@@ -61,7 +61,12 @@ class TenSecondReversalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ev.clean, baseline.clean)
             self.assertGreaterEqual(ev.match, 4)
             self.assertTrue(ev.clean)
-        # A green candle alone is not enough for the 5-factor engine.
+        # 5s uses the 8-indicator next-candle read, not the 5-factor gate.
+        five = evaluate("EURUSD_otc", up, tf=5)
+        self.assertEqual(five.setup, "next_candle")
+        self.assertTrue(five.clean)
+        self.assertIn(five.direction, ("UP", "DOWN"))
+        # A green candle alone is not enough for the 5s indicator history.
         short = evaluate("EURUSD_otc", [candle(1.0, 1.002)], tf=5)
         self.assertIsNone(short)
 

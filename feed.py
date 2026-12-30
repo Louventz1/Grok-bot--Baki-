@@ -175,7 +175,12 @@ class OTChartsFeed:
             self.cache_hits += 1
             return hit[1]
         tf = TF_REQUEST.get(expiry, 5)
-        limit = CANDLE_LIMIT * 2 if expiry == 10 else CANDLE_LIMIT
+        if expiry == 5:
+            limit = 250  # enough closed 5s bars for EMA 200 when OTCharts serves them
+        elif expiry == 10:
+            limit = CANDLE_LIMIT * 2
+        else:
+            limit = CANDLE_LIMIT
         async with self._sem:
             hit = self._candles.get(ck)
             if hit and time.time() - hit[0] < ttl:

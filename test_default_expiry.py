@@ -77,7 +77,7 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.UserState().tf, 5)
         self.assertEqual(feed.TF_REQUEST[5], 5)
 
-    async def test_start_scans_five_second_clean_setups_and_marks_5s(self):
+    async def test_start_lists_five_second_pairs_and_marks_5s(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=7),
@@ -85,9 +85,8 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         )
         await bot.cmd_start(update, SimpleNamespace(bot=SimpleNamespace()))
         self.assertEqual(bot.states[7].tf, 5)
-        self.assertEqual(self.scan_tfs, [5])
-        self.assertTrue(self.candle_calls)
-        self.assertTrue(all(expiry == 5 for _, expiry in self.candle_calls))
+        self.assertEqual(self.scan_tfs, [])
+        self.assertEqual(self.candle_calls, [])
         kwargs = message.reply_text.await_args.kwargs
         markup = kwargs["reply_markup"]
         selected = _selected_expiry(markup)
@@ -95,9 +94,11 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         labels = _labels(markup)
         for _sec, label in EXPIRY_BUTTONS:
             self.assertTrue(any(label in text for text in labels))
-        self.assertIn("Clean setup pairs (92% currency OTC · 5 sec)", kwargs["text"] if "text" in kwargs else message.reply_text.await_args.args[0])
+        text = kwargs["text"] if "text" in kwargs else message.reply_text.await_args.args[0]
+        self.assertIn("92% currency OTC pairs · 5 sec", text)
+        self.assertIn("EURUSD_otc", labels)
 
-    async def test_pairs_defaults_to_five_second_scan(self):
+    async def test_pairs_defaults_to_open_five_second_list(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=8),
@@ -106,13 +107,14 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         context = SimpleNamespace(bot=SimpleNamespace(send_message=AsyncMock()))
         await bot.cmd_pairs(update, context)
         self.assertEqual(bot.states[8].tf, 5)
-        self.assertEqual(self.scan_tfs, [5])
-        self.assertTrue(all(expiry == 5 for _, expiry in self.candle_calls))
+        self.assertEqual(self.scan_tfs, [])
+        self.assertEqual(self.candle_calls, [])
         call = context.bot.send_message.await_args
         text = call.kwargs.get("text") or call.args[1]
         markup = call.kwargs["reply_markup"]
         self.assertEqual(_selected_expiry(markup), ["✅ ⏱️ 5s"])
         self.assertIn("5 sec", text)
+        self.assertIn("92% currency OTC pairs", text)
 
     async def test_switching_expiries_still_works(self):
         bot.states[9] = bot.UserState()
@@ -143,7 +145,10 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(parse_callback(query.data)["sec"], sec)
             markup = query.edit_message_text.await_args.kwargs["reply_markup"]
             self.assertEqual(_selected_expiry(markup), [f"✅ ⏱️ {label}"])
-            self.assertIn(sec, self.scan_tfs)
+            if sec == 5:
+                self.assertNotIn(5, self.scan_tfs)
+            else:
+                self.assertIn(sec, self.scan_tfs)
         self.assertEqual(sent_signals, [])
 
     async def test_feed_requests_five_second_candles_for_default_expiry(self):
@@ -162,6 +167,7 @@ class DefaultExpiryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(feed, "api_key", return_value="test-key"):
             await live.candles("EURUSD_otc", 5)
         self.assertEqual(seen["params"]["tf"], 5)
+        self.assertEqual(seen["params"]["limit"], 250)
 
 
 if __name__ == "__main__":
