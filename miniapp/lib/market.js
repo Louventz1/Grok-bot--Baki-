@@ -279,7 +279,7 @@ async function loadQuote(symbol) {
 }
 
 function validSymbol(symbol) {
-  return typeof symbol === "string" && /^[A-Z0-9#._-]{3,32}$/.test(symbol);
+  return typeof symbol === "string" && isCurrencyPair(symbol);
 }
 
 function handleApiError(err) {
